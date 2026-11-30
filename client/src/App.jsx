@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import Login from "./pages/Login";
-import AdminDashboard from "./pages/AdminDashboard";
-import KaryawanDashboard from "./pages/KaryawanDashboard";
 import { getProfil } from "./services/authService";
 import { getStoredToken, saveSessionToken, logout } from "./services/api";
+
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const KaryawanDashboard = lazy(() => import("./pages/KaryawanDashboard"));
 
 export default function App() {
   const isAdminPath = window.location.pathname === "/admin";
@@ -95,7 +96,11 @@ export default function App() {
     isAdminPath &&
     session.pengguna?.peran === "admin"
   ) {
-    return <AdminDashboard />;
+    return (
+      <Suspense fallback={<main className="session-loading">Memuat dashboard...</main>}>
+        <AdminDashboard />
+      </Suspense>
+    );
   }
 
   if (
@@ -103,7 +108,11 @@ export default function App() {
     isEmployeePath &&
     session.pengguna?.peran === "karyawan"
   ) {
-    return <KaryawanDashboard />;
+    return (
+      <Suspense fallback={<main className="session-loading">Memuat dashboard...</main>}>
+        <KaryawanDashboard />
+      </Suspense>
+    );
   }
 
   return <Login role={expectedRole} sessionError={session.error} />;
