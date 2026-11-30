@@ -1,7 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { login } from "../services/authService";
-import { getClockHandDegrees, saveSessionToken } from "../services/api";
+import { saveSessionToken } from "../services/api";
+import { LoginClockBadge } from "../components/ClockWidgets";
 import "./Login.css";
+
+const CURRENT_YEAR = new Date().getFullYear();
 
 export default function Login({ role = "karyawan", sessionError = "" }) {
   const [identitas, setIdentitas] = useState(
@@ -14,19 +17,8 @@ export default function Login({ role = "karyawan", sessionError = "" }) {
   );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [currentTime, setCurrentTime] = useState(() => new Date());
 
   const activeError = error || sessionError;
-
-  // Update jam analog setiap detik
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTime(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const { secDeg, minDeg, hourDeg } = getClockHandDegrees(currentTime);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -70,36 +62,7 @@ export default function Login({ role = "karyawan", sessionError = "" }) {
 
       <div className="login-container">
         {/* Top Header Mini Analog Clock (Tanpa teks presensi) */}
-        <div
-          className="login-clock-badge"
-          title={`Waktu Saat Ini: ${currentTime.toLocaleTimeString("id-ID")}`}
-        >
-          <div className="analog-clock" aria-label="Jam Analog">
-            {/* Angka penanda jam (12, 3, 6, 9) */}
-            <span className="clock-num num-12">12</span>
-            <span className="clock-num num-3">3</span>
-            <span className="clock-num num-6">6</span>
-            <span className="clock-num num-9">9</span>
-
-            {/* Jarum jam */}
-            <div
-              className="clock-hand hand-hour"
-              style={{ transform: `translateX(-50%) rotate(${hourDeg}deg)` }}
-            />
-            {/* Jarum menit */}
-            <div
-              className="clock-hand hand-minute"
-              style={{ transform: `translateX(-50%) rotate(${minDeg}deg)` }}
-            />
-            {/* Jarum detik */}
-            <div
-              className="clock-hand hand-second"
-              style={{ transform: `translateX(-50%) rotate(${secDeg}deg)` }}
-            />
-            {/* Titik tengah poros */}
-            <div className="clock-pin" />
-          </div>
-        </div>
+        <LoginClockBadge />
 
         {/* Card */}
         <section className="login-card">
@@ -241,7 +204,7 @@ export default function Login({ role = "karyawan", sessionError = "" }) {
 
         {/* Page Footer */}
         <p className="login-page-footer">
-          Presensi Mimici &middot; {currentTime.getFullYear()}
+          Presensi Mimici &middot; {CURRENT_YEAR}
         </p>
       </div>
     </main>
