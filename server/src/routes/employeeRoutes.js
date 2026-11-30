@@ -37,17 +37,22 @@ async function getEmployee(client, userId) {
 
 async function getPlacement(client, employeeId) {
   const result = await client.query(
-    `SELECT pk.id_penempatan, pk.id_karyawan, pk.id_cabang,
+    `SELECT pk.id_penempatan, pk.id_karyawan, pk.id_cabang, pk.id_jadwal_umum,
             pk.berlaku_mulai AS tanggal_mulai, pk.berlaku_sampai AS tanggal_selesai,
             c.nama_cabang, c.kode_cabang, c.lintang AS latitude, c.bujur AS longitude,
-            c.radius_meter, c.status_cabang
+            c.radius_meter, c.status_cabang,
+            ju.nama_jadwal AS shift_nama_jadwal,
+            ju.jam_masuk AS shift_jam_masuk,
+            ju.jam_pulang AS shift_jam_pulang,
+            ju.toleransi_menit AS shift_toleransi_menit
      FROM penempatan_karyawan pk
      JOIN cabang c ON c.id_cabang = pk.id_cabang
+     LEFT JOIN jadwal_umum_cabang ju ON ju.id_jadwal_umum = pk.id_jadwal_umum
      WHERE pk.id_karyawan = $1
        AND pk.berlaku_mulai <= CURRENT_DATE
        AND (pk.berlaku_sampai IS NULL OR pk.berlaku_sampai >= CURRENT_DATE)
        AND c.status_cabang = 'aktif'
-     ORDER BY pk.berlaku_mulai DESC
+     ORDER BY pk.berlaku_mulai DESC, pk.id_penempatan DESC
      LIMIT 1`,
     [employeeId],
   );
@@ -83,15 +88,51 @@ async function getOrCreateTodaySchedule(
       existing.rows[0].status_jadwal = "libur";
     }
 
+    // Jika karyawan belum clock-in hari ini dan sudah ditetapkan shift spesifik oleh admin, sinkronkan jam jadwalnya
+    if (
+      placement.id_jadwal_umum &&
+      placement.shift_jam_masuk &&
+      existing.rows[0].sumber_jadwal === "umum" &&
+      (String(existing.rows[0].id_cabang) !== String(placement.id_cabang) ||
+        existing.rows[0].jam_masuk !== placement.shift_jam_masuk ||
+        existing.rows[0].jam_pulang !== placement.shift_jam_pulang ||
+        Number(existing.rows[0].toleransi_menit) !== Number(placement.shift_toleransi_menit ?? 10))
+    ) {
+      const attCheck = await client.query(
+        "SELECT id_absensi FROM absensi WHERE id_jadwal = $1 AND waktu_masuk IS NOT NULL LIMIT 1",
+        [existing.rows[0].id_jadwal],
+      );
+      if (!attCheck.rows[0]) {
+        const synced = await client.query(
+          `UPDATE jadwal_kerja
+           SET id_cabang = $1, jam_masuk = $2, jam_pulang = $3, toleransi_menit = $4, diperbarui_pada = NOW()
+           WHERE id_jadwal = $5
+           RETURNING *`,
+          [
+            placement.id_cabang,
+            placement.shift_jam_masuk,
+            placement.shift_jam_pulang || null,
+            placement.shift_toleransi_menit ?? 10,
+            existing.rows[0].id_jadwal,
+          ],
+        );
+        if (synced.rows[0]) {
+          existing.rows[0] = synced.rows[0];
+        }
+      }
+    }
+
     const isPakuan = placement.kode_cabang === "PAKUAN";
     const namaJadwal =
       existing.rows[0].status_jadwal === "libur"
         ? "Hari Libur Mingguan"
-        : isPakuan
-          ? String(existing.rows[0].jam_masuk).slice(0, 2) === "09"
-            ? "Pakuan Shift Pagi"
-            : "Pakuan Shift Siang"
-          : `${placement.nama_cabang} Reguler`;
+        : placement.shift_nama_jadwal?.trim()
+          ? placement.shift_nama_jadwal.trim()
+          : isPakuan
+            ? String(existing.rows[0].jam_masuk).slice(0, 2) === "09"
+              ? "Pakuan Shift Pagi"
+              : "Pakuan Shift Siang"
+            : `${placement.nama_cabang} Reguler`;
     return {
       ...existing.rows[0],
       nama_jadwal: namaJadwal,
@@ -108,7 +149,14 @@ async function getOrCreateTodaySchedule(
     ? "Hari Libur Mingguan"
     : `${placement.nama_cabang} Reguler`;
 
-  if (placement.kode_cabang === "PAKUAN") {
+  if (placement.id_jadwal_umum && placement.shift_jam_masuk) {
+    jamMasuk = placement.shift_jam_masuk;
+    jamPulang = placement.shift_jam_pulang || "22:00:00";
+    toleransi = placement.shift_toleransi_menit ?? 10;
+    if (!isOffDay && placement.shift_nama_jadwal?.trim()) {
+      namaJadwal = placement.shift_nama_jadwal.trim();
+    }
+  } else if (placement.kode_cabang === "PAKUAN") {
     const currentHour = getJakartaTime().hour;
     if (currentHour >= 13) {
       jamMasuk = "14:00:00";
@@ -128,6 +176,9 @@ async function getOrCreateTodaySchedule(
       jamMasuk = branchSched.rows[0].jam_masuk || "10:00:00";
       jamPulang = branchSched.rows[0].jam_pulang || "22:00:00";
       toleransi = branchSched.rows[0].toleransi_menit ?? 10;
+      if (!isOffDay && branchSched.rows[0].nama_jadwal?.trim()) {
+        namaJadwal = branchSched.rows[0].nama_jadwal.trim();
+      }
     }
   }
 

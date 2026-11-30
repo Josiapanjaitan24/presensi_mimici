@@ -6,6 +6,7 @@ import app from "../app.js";
 import { pool } from "../config/database.js";
 import { loginRateLimiter } from "../routes/authRoutes.js";
 import {
+  DEFAULT_BRANCH_RADIUS_METER,
   calculateLateDeduction,
   calculateLateMinutes,
   haversineDistance,
@@ -16,7 +17,9 @@ import {
   isValidEmail,
   isValidPositiveId,
   isValidTimeString,
+  normalizeScheduleCode,
   parsePositiveIdArray,
+  parseValidRadiusMeter,
   sanitizeDaysOff,
   sanitizeFilename,
 } from "./business.js";
@@ -91,6 +94,14 @@ test("validasi input keamanan (ID, tanggal, jam, email, koordinat)", () => {
 
   assert.deepEqual(sanitizeDaysOff(["Senin", "InvalidDay", "Minggu"]), ["Senin", "Minggu"]);
   assert.deepEqual(sanitizeDaysOff("bukan-array"), []);
+
+  assert.equal(DEFAULT_BRANCH_RADIUS_METER, 20);
+  assert.equal(parseValidRadiusMeter(20), 20);
+  assert.equal(parseValidRadiusMeter("35.6"), 36);
+  assert.equal(parseValidRadiusMeter(0), null);
+  assert.equal(parseValidRadiusMeter(15000), null);
+  assert.equal(normalizeScheduleCode("Shift Pagi"), "SHIFT_PAGI");
+  assert.equal(normalizeScheduleCode("  "), "REGULER");
 });
 
 test("validasi upload gambar base64 menolak SVG XSS dan menerima format aman", () => {
