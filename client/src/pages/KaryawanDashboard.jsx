@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import "./Dashboard.css";
+import { NavbarClockCapsule } from "../components/ClockWidgets";
 import {
   api,
   formatDate,
   formatDateTime,
-  getClockHandDegrees,
+  getOrCreateDeviceId,
   money,
   logout,
 } from "../services/api";
@@ -27,9 +28,8 @@ export default function KaryawanDashboard() {
   // Sub-view inside Absensi: 'overview' | 'camera_session'
   const [absensiView, setAbsensiView] = useState("overview");
 
-  // Real-time clock & popout modal
-  const [currentTime, setCurrentTime] = useState(() => new Date());
-  const [isClockModalOpen, setIsClockModalOpen] = useState(false);
+  // Current hour check (checked once per minute instead of every second)
+  const [currentHour, setCurrentHour] = useState(() => new Date().getHours());
   const [previewProof, setPreviewProof] = useState(null);
 
   // Employee data & state
@@ -39,20 +39,10 @@ export default function KaryawanDashboard() {
   const [error, setError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
 
-  // Update clock every second
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    const timer = setInterval(() => setCurrentHour(new Date().getHours()), 60_000);
     return () => clearInterval(timer);
   }, []);
-
-  // Escape key for clock modal
-  useEffect(() => {
-    function handleKeyDown(e) {
-      if (e.key === "Escape") setIsClockModalOpen(false);
-    }
-    if (isClockModalOpen) window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isClockModalOpen]);
 
   // Sync tab with browser URL history
   const handleNavClick = (page) => {
@@ -100,21 +90,12 @@ export default function KaryawanDashboard() {
     logout("karyawan");
   }
 
-  const {
-    hours,
-    secDeg,
-    minDeg,
-    hourDeg,
-    tanggalHariIni,
-    jamSekarang,
-  } = getClockHandDegrees(currentTime);
-
   const placement = dashboardData?.penempatan;
   const todayAttendance = dashboardData?.absensi_hari_ini;
   const hasClockedIn = Boolean(todayAttendance?.waktu_masuk);
   const hasClockedOut = Boolean(todayAttendance?.waktu_pulang);
   const isLiburHariIni = Boolean(dashboardData?.is_libur || placement?.is_libur || placement?.status_jadwal === "libur");
-  const isPresensiBelumDibuka = Boolean(dashboardData?.presensi_dibuka === false || hours < 7);
+  const isPresensiBelumDibuka = Boolean(dashboardData?.presensi_dibuka === false || currentHour < 7);
 
   // Summary counts for history (Terlambat juga dihitung sebagai kehadiran)
   const { totalHadir, totalTerlambat, totalPotongan } = useMemo(() => {
@@ -151,46 +132,8 @@ export default function KaryawanDashboard() {
           </div>
         </div>
 
-        {/* Center: Precision Clock & Date Capsule (Clickable for iOS-style popout) */}
-        <button
-          type="button"
-          className="navbar-clock-capsule"
-          onClick={() => setIsClockModalOpen(true)}
-          title="Klik untuk membuka jam detail"
-          aria-haspopup="dialog"
-          aria-expanded={isClockModalOpen}
-        >
-          <div className="capsule-analog-clock" aria-label="Jam Analog">
-            <span className="capsule-num num-12">12</span>
-            <span className="capsule-num num-3">3</span>
-            <span className="capsule-num num-6">6</span>
-            <span className="capsule-num num-9">9</span>
-
-            <div
-              className="capsule-hand hand-hour"
-              style={{ transform: `translateX(-50%) rotate(${hourDeg}deg)` }}
-            />
-            <div
-              className="capsule-hand hand-minute"
-              style={{ transform: `translateX(-50%) rotate(${minDeg}deg)` }}
-            />
-            <div
-              className="capsule-hand hand-second"
-              style={{ transform: `translateX(-50%) rotate(${secDeg}deg)` }}
-            />
-            <div className="capsule-pin" />
-          </div>
-
-          <div className="capsule-divider" />
-
-          <div className="capsule-info">
-            <div className="capsule-time-row">
-              <span className="capsule-time">{jamSekarang}</span>
-              <span className="capsule-timezone">WIB</span>
-            </div>
-            <span className="capsule-date">{tanggalHariIni}</span>
-          </div>
-        </button>
+        {/* Center: Precision Clock & Date Capsule (Isolated 1s tick) */}
+        <NavbarClockCapsule />
 
         {/* Right: Employee Profile Capsule */}
         <div className="navbar-account-capsule">
@@ -820,46 +763,6 @@ export default function KaryawanDashboard() {
           </div>
         </div>
       )}
-
-      {/* iOS Style Clock Popout Modal (Shared across dashboards) */}
-      {isClockModalOpen && (
-        <div className="clock-modal-backdrop" onClick={() => setIsClockModalOpen(false)} role="dialog" aria-modal="true">
-          <div className="clock-modal-card" onClick={(e) => e.stopPropagation()}>
-            <button className="clock-modal-close-btn" onClick={() => setIsClockModalOpen(false)} aria-label="Tutup">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-
-            <div className="popout-clock-face">
-              <span className="popout-num num-12">12</span>
-              <span className="popout-num num-3">3</span>
-              <span className="popout-num num-6">6</span>
-              <span className="popout-num num-9">9</span>
-
-              <span className="popout-tick tick-1" />
-              <span className="popout-tick tick-2" />
-              <span className="popout-tick tick-4" />
-              <span className="popout-tick tick-5" />
-              <span className="popout-tick tick-7" />
-              <span className="popout-tick tick-8" />
-              <span className="popout-tick tick-10" />
-              <span className="popout-tick tick-11" />
-
-              <div className="popout-hand popout-hand-hour" style={{ transform: `translateX(-50%) rotate(${hourDeg}deg)` }} />
-              <div className="popout-hand popout-hand-minute" style={{ transform: `translateX(-50%) rotate(${minDeg}deg)` }} />
-              <div className="popout-hand popout-hand-second" style={{ transform: `translateX(-50%) rotate(${secDeg}deg)` }} />
-              <div className="popout-pin" />
-            </div>
-
-            <div className="popout-time-display">
-              <span className="popout-digital-time">{jamSekarang}</span>
-              <span className="popout-tz-badge">WIB</span>
-            </div>
-            <p className="popout-full-date">{tanggalHariIni}</p>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -1036,6 +939,7 @@ function AttendanceCameraPage({ placement, mode, onBack, onSuccess }) {
         longitude,
         accuracy,
         foto: photoDataUrl,
+        device_id: getOrCreateDeviceId(),
       };
 
       const response = await api.post(endpoint, payload);

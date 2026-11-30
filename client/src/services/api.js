@@ -245,6 +245,25 @@ export function money(value) {
   }).format(Number(value || 0));
 }
 
+const DEVICE_ID_KEY = "mimici_device_id";
+
+export function getOrCreateDeviceId() {
+  if (typeof window === "undefined") return "";
+  try {
+    let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+    if (!deviceId || deviceId.length < 16) {
+      deviceId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    }
+    return deviceId;
+  } catch {
+    return "";
+  }
+}
+
 export function getClockHandDegrees(currentTime = new Date()) {
   const seconds = currentTime.getSeconds();
   const minutes = currentTime.getMinutes();
