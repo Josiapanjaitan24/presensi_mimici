@@ -685,67 +685,79 @@ export async function buildExcelWorkbook(pool, dari, sampai) {
   }
 
   // POPULATE EMPLOYEE ROWS IN PANEL 1
+  // Panel 2 & 3 require at least 5 rows below subRow1 (i = 0..4) so KPI merges do not collide with the total row.
   const p1StartRow = subRow2;
   const empCount = employeeSummaryList.length;
+  const panelRowCount = Math.max(empCount, 5);
 
-  for (let i = 0; i < empCount; i++) {
+  for (let i = 0; i < panelRowCount; i++) {
     const eRow = p1StartRow + i;
-    const emp = employeeSummaryList[i];
+    const emp = i < empCount ? employeeSummaryList[i] : null;
     sheet1.getRow(eRow).height = 20;
 
     const isEven = i % 2 === 1;
     const bg = isEven ? "FFF8FAFC" : "FFFFFFFF";
 
-    // Panel 1: Data per Karyawan
-    sheet1.getCell(`B${eRow}`).value = i + 1;
-    sheet1.getCell(`B${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+    if (emp) {
+      // Panel 1: Data per Karyawan
+      sheet1.getCell(`B${eRow}`).value = i + 1;
+      sheet1.getCell(`B${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
 
-    sheet1.getCell(`C${eRow}`).value = emp.nama_lengkap;
-    sheet1.getCell(`C${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FF0F172A" } };
-    sheet1.getCell(`C${eRow}`).alignment = { vertical: "middle", horizontal: "left", indent: 0.5 };
+      sheet1.getCell(`C${eRow}`).value = emp.nama_lengkap;
+      sheet1.getCell(`C${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FF0F172A" } };
+      sheet1.getCell(`C${eRow}`).alignment = { vertical: "middle", horizontal: "left", indent: 0.5 };
 
-    sheet1.mergeCells(`D${eRow}:E${eRow}`);
-    sheet1.getCell(`D${eRow}`).value = emp.cabang_utama;
-    sheet1.getCell(`D${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+      sheet1.mergeCells(`D${eRow}:E${eRow}`);
+      sheet1.getCell(`D${eRow}`).value = emp.cabang_utama;
+      sheet1.getCell(`D${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
 
-    // Hadir (Total Kehadiran, termasuk Terlambat)
-    sheet1.getCell(`F${eRow}`).value = emp.totalHadir;
-    sheet1.getCell(`F${eRow}`).numFmt = '#,##0';
-    sheet1.getCell(`F${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+      // Hadir (Total Kehadiran, termasuk Terlambat)
+      sheet1.getCell(`F${eRow}`).value = emp.totalHadir;
+      sheet1.getCell(`F${eRow}`).numFmt = '#,##0';
+      sheet1.getCell(`F${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
 
-    // Terlambat
-    sheet1.mergeCells(`G${eRow}:H${eRow}`);
-    sheet1.getCell(`G${eRow}`).value = emp.hariTerlambat;
-    sheet1.getCell(`G${eRow}`).numFmt = '#,##0';
-    sheet1.getCell(`G${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
-    if (emp.hariTerlambat > 0) {
-      sheet1.getCell(`G${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FFB45309" } };
+      // Terlambat
+      sheet1.mergeCells(`G${eRow}:H${eRow}`);
+      sheet1.getCell(`G${eRow}`).value = emp.hariTerlambat;
+      sheet1.getCell(`G${eRow}`).numFmt = '#,##0';
+      sheet1.getCell(`G${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+      if (emp.hariTerlambat > 0) {
+        sheet1.getCell(`G${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FFB45309" } };
+      }
+
+      // Izin
+      sheet1.getCell(`I${eRow}`).value = emp.hariIzin;
+      sheet1.getCell(`I${eRow}`).numFmt = '#,##0';
+      sheet1.getCell(`I${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+
+      // Sakit
+      sheet1.getCell(`J${eRow}`).value = emp.hariSakit;
+      sheet1.getCell(`J${eRow}`).numFmt = '#,##0';
+      sheet1.getCell(`J${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+
+      // Alfa
+      sheet1.getCell(`K${eRow}`).value = emp.hariAlfa;
+      sheet1.getCell(`K${eRow}`).numFmt = '#,##0';
+      sheet1.getCell(`K${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
+      if (emp.hariAlfa > 0) {
+        sheet1.getCell(`K${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FFDC2626" } };
+      }
+
+      // Total Potongan
+      sheet1.mergeCells(`L${eRow}:N${eRow}`);
+      sheet1.getCell(`L${eRow}`).value = emp.totalPotongan;
+      sheet1.getCell(`L${eRow}`).numFmt = '"Rp "#,##0';
+      sheet1.getCell(`L${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FF0F172A" } };
+      sheet1.getCell(`L${eRow}`).alignment = { vertical: "middle", horizontal: "right", indent: 0.5 };
+    } else {
+      sheet1.mergeCells(`D${eRow}:E${eRow}`);
+      sheet1.mergeCells(`G${eRow}:H${eRow}`);
+      sheet1.mergeCells(`L${eRow}:N${eRow}`);
+      if (empCount === 0 && i === 0) {
+        sheet1.getCell(`C${eRow}`).value = "-";
+        sheet1.getCell(`C${eRow}`).alignment = { vertical: "middle", horizontal: "left", indent: 0.5 };
+      }
     }
-
-    // Izin
-    sheet1.getCell(`I${eRow}`).value = emp.hariIzin;
-    sheet1.getCell(`I${eRow}`).numFmt = '#,##0';
-    sheet1.getCell(`I${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
-
-    // Sakit
-    sheet1.getCell(`J${eRow}`).value = emp.hariSakit;
-    sheet1.getCell(`J${eRow}`).numFmt = '#,##0';
-    sheet1.getCell(`J${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
-
-    // Alfa
-    sheet1.getCell(`K${eRow}`).value = emp.hariAlfa;
-    sheet1.getCell(`K${eRow}`).numFmt = '#,##0';
-    sheet1.getCell(`K${eRow}`).alignment = { vertical: "middle", horizontal: "center" };
-    if (emp.hariAlfa > 0) {
-      sheet1.getCell(`K${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FFDC2626" } };
-    }
-
-    // Total Potongan
-    sheet1.mergeCells(`L${eRow}:N${eRow}`);
-    sheet1.getCell(`L${eRow}`).value = emp.totalPotongan;
-    sheet1.getCell(`L${eRow}`).numFmt = '"Rp "#,##0';
-    sheet1.getCell(`L${eRow}`).font = { name: "Segoe UI", size: 9, bold: true, color: { argb: "FF0F172A" } };
-    sheet1.getCell(`L${eRow}`).alignment = { vertical: "middle", horizontal: "right", indent: 0.5 };
 
     ["B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N"].forEach((cLet) => {
       const c = sheet1.getCell(`${cLet}${eRow}`);
@@ -856,7 +868,7 @@ export async function buildExcelWorkbook(pool, dari, sampai) {
   }
 
   // PANEL 1: TOTAL ROW FOR ALL EMPLOYEES
-  const p1EndRow = p1StartRow + empCount - 1;
+  const p1EndRow = p1StartRow + panelRowCount - 1;
   const totRowIdx = p1EndRow + 1;
   sheet1.getRow(totRowIdx).height = 24;
 
@@ -1058,8 +1070,11 @@ export async function buildExcelWorkbook(pool, dari, sampai) {
   s2TotLbl.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
   s2TotLbl.border = { top: { style: "thin" }, bottom: { style: "double" } };
 
+  const hasS2Rows = s2DataRow > 5;
+  const s2LastDataRow = s2DataRow - 1;
+
   const s2TotMnt = sheet2.getCell(`I${s2DataRow}`);
-  s2TotMnt.value = { formula: `SUM(I5:I${s2DataRow - 1})` };
+  s2TotMnt.value = hasS2Rows ? { formula: `SUM(I5:I${s2LastDataRow})` } : 0;
   s2TotMnt.numFmt = '#,##0';
   s2TotMnt.font = { name: "Segoe UI", size: 11, bold: true, color: { argb: "FFDC2626" } };
   s2TotMnt.alignment = { vertical: "middle", horizontal: "center" };
@@ -1070,7 +1085,7 @@ export async function buildExcelWorkbook(pool, dari, sampai) {
   sheet2.getCell(`J${s2DataRow}`).border = { top: { style: "thin" }, bottom: { style: "double" } };
 
   const s2TotDnd = sheet2.getCell(`K${s2DataRow}`);
-  s2TotDnd.value = { formula: `SUM(K5:K${s2DataRow - 1})` };
+  s2TotDnd.value = hasS2Rows ? { formula: `SUM(K5:K${s2LastDataRow})` } : 0;
   s2TotDnd.numFmt = '"Rp "#,##0';
   s2TotDnd.font = { name: "Segoe UI", size: 10.5, bold: true, color: { argb: "FFDC2626" } };
   s2TotDnd.alignment = { vertical: "middle", horizontal: "right" };
@@ -1081,7 +1096,7 @@ export async function buildExcelWorkbook(pool, dari, sampai) {
   sheet2.getCell(`L${s2DataRow}`).border = { top: { style: "thin" }, bottom: { style: "double" } };
 
   const s2TotIz = sheet2.getCell(`M${s2DataRow}`);
-  s2TotIz.value = { formula: `SUM(M5:M${s2DataRow - 1})` };
+  s2TotIz.value = hasS2Rows ? { formula: `SUM(M5:M${s2LastDataRow})` } : 0;
   s2TotIz.numFmt = '"Rp "#,##0';
   s2TotIz.alignment = { vertical: "middle", horizontal: "right" };
   s2TotIz.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
@@ -1091,14 +1106,14 @@ export async function buildExcelWorkbook(pool, dari, sampai) {
   sheet2.getCell(`N${s2DataRow}`).border = { top: { style: "thin" }, bottom: { style: "double" } };
 
   const s2TotAlf = sheet2.getCell(`O${s2DataRow}`);
-  s2TotAlf.value = { formula: `SUM(O5:O${s2DataRow - 1})` };
+  s2TotAlf.value = hasS2Rows ? { formula: `SUM(O5:O${s2LastDataRow})` } : 0;
   s2TotAlf.numFmt = '"Rp "#,##0';
   s2TotAlf.alignment = { vertical: "middle", horizontal: "right" };
   s2TotAlf.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
   s2TotAlf.border = { top: { style: "thin" }, bottom: { style: "double" } };
 
   const s2TotGrd = sheet2.getCell(`P${s2DataRow}`);
-  s2TotGrd.value = { formula: `SUM(P5:P${s2DataRow - 1})` };
+  s2TotGrd.value = hasS2Rows ? { formula: `SUM(P5:P${s2LastDataRow})` } : 0;
   s2TotGrd.numFmt = '"Rp "#,##0';
   s2TotGrd.font = { name: "Segoe UI", size: 11, bold: true, color: { argb: "FFDC2626" } };
   s2TotGrd.alignment = { vertical: "middle", horizontal: "right" };

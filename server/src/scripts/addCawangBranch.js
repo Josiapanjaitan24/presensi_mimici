@@ -13,15 +13,15 @@ async function run() {
         "Apartemen Menara Cawang, Jakarta",
         -6.257485,
         106.863544,
-        250,
+        20,
         "cawang",
       ]
     );
     console.log("Branch added successfully:", res.rows[0]);
 
     await pool.query(
-      `INSERT INTO jadwal_umum_cabang (id_cabang, jam_masuk, jam_pulang, toleransi_menit, berlaku_mulai)
-       VALUES ($1, '08:00:00', '22:00:00', 30, CURRENT_DATE)`,
+      `INSERT INTO jadwal_umum_cabang (id_cabang, kode_jadwal, nama_jadwal, jam_masuk, jam_pulang, toleransi_menit, berlaku_mulai)
+       VALUES ($1, 'REGULER', 'Shift Reguler', '10:00:00', '22:00:00', 10, CURRENT_DATE)`,
       [res.rows[0].id_cabang]
     );
     console.log("Schedule added for branch.");

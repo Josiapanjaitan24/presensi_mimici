@@ -15,12 +15,15 @@ import {
 import { buildExcelWorkbook } from "../utils/excelReportGenerator.js";
 import {
   ALLOWED_ATTENDANCE_STATUS,
+  DEFAULT_BRANCH_RADIUS_METER,
   isValidCoordinate,
   isValidDateString,
   isValidEmail,
   isValidPositiveId,
   isValidTimeString,
+  normalizeScheduleCode,
   parsePositiveIdArray,
+  parseValidRadiusMeter,
   sanitizeDaysOff,
 } from "../utils/business.js";
 
@@ -214,9 +217,14 @@ router.get(
                     'id_penempatan', pk.id_penempatan,
                     'id_cabang', c.id_cabang,
                     'nama_cabang', c.nama_cabang,
+                    'id_jadwal_umum', pk.id_jadwal_umum,
+                    'nama_jadwal', ju.nama_jadwal,
+                    'jam_mulai', ju.jam_masuk,
+                    'jam_selesai', ju.jam_pulang,
                     'tanggal_mulai', pk.berlaku_mulai,
                     'tanggal_selesai', pk.berlaku_sampai
                   )
+                  ORDER BY pk.berlaku_mulai DESC, pk.id_penempatan DESC
                 ) FILTER (WHERE pk.id_penempatan IS NOT NULL),
                 '[]'
               ) AS penempatan
@@ -224,8 +232,9 @@ router.get(
        JOIN pengguna p ON p.id_pengguna = k.id_pengguna
        LEFT JOIN penempatan_karyawan pk ON pk.id_karyawan = k.id_karyawan
        LEFT JOIN cabang c ON c.id_cabang = pk.id_cabang
+       LEFT JOIN jadwal_umum_cabang ju ON ju.id_jadwal_umum = pk.id_jadwal_umum
        WHERE ($1::text IS NULL OR k.status_karyawan = $1)
-         AND ($2::text IS NULL OR concat_ws(' ', k.nama_lengkap, k.nomor_induk, p.email, p.nama_pengguna, c.nama_cabang) ILIKE '%' || $2 || '%')
+         AND ($2::text IS NULL OR concat_ws(' ', k.nama_lengkap, k.nomor_induk, p.email, p.nama_pengguna, c.nama_cabang, ju.nama_jadwal) ILIKE '%' || $2 || '%')
        GROUP BY k.id_karyawan, p.id_pengguna
        ORDER BY k.nama_lengkap`,
       [statusFilter, searchQuery],
@@ -501,6 +510,7 @@ router.post(
     const {
       id_karyawan,
       id_cabang,
+      id_jadwal_umum,
       tanggal_mulai,
       berlaku_mulai,
       tanggal_selesai,
@@ -525,19 +535,60 @@ router.post(
       return sendError(res, 400, "Tanggal selesai penempatan tidak valid.");
     }
 
+    const hasScheduleParam =
+      id_jadwal_umum !== undefined &&
+      id_jadwal_umum !== null &&
+      id_jadwal_umum !== "";
+    if (hasScheduleParam && !isValidPositiveId(id_jadwal_umum)) {
+      return sendError(res, 400, "ID jadwal shift tidak valid.");
+    }
+
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      // Tutup penempatan aktif sebelumnya jika tanggal mulai baru lebih baru
+
+      let resolvedScheduleId = null;
+      if (hasScheduleParam) {
+        const schedCheck = await client.query(
+          "SELECT id_jadwal_umum FROM jadwal_umum_cabang WHERE id_jadwal_umum = $1 AND id_cabang = $2",
+          [id_jadwal_umum, id_cabang],
+        );
+        if (!schedCheck.rows[0]) {
+          await client.query("ROLLBACK");
+          return sendError(
+            res,
+            400,
+            "Jadwal shift yang dipilih tidak terdaftar pada cabang tersebut.",
+          );
+        }
+        resolvedScheduleId = Number(schedCheck.rows[0].id_jadwal_umum);
+      } else {
+        // Jika cabang hanya memiliki 1 jadwal shift, kaitkan otomatis agar informatif
+        const branchSchedules = await client.query(
+          "SELECT id_jadwal_umum FROM jadwal_umum_cabang WHERE id_cabang = $1 ORDER BY id_jadwal_umum ASC",
+          [id_cabang],
+        );
+        if (branchSchedules.rows.length === 1) {
+          resolvedScheduleId = Number(branchSchedules.rows[0].id_jadwal_umum);
+        }
+      }
+
+      // Tutup penempatan aktif sebelumnya yang mulai sebelum tanggal mulai baru
       await client.query(
         "UPDATE penempatan_karyawan SET berlaku_sampai = ($1::date - INTERVAL '1 day')::date WHERE id_karyawan = $2 AND berlaku_sampai IS NULL AND berlaku_mulai < $1::date",
         [start, id_karyawan],
       );
+      // Hapus duplikasi penempatan terbuka pada tanggal >= start agar penempatan terbaru konsisten
+      await client.query(
+        "DELETE FROM penempatan_karyawan WHERE id_karyawan = $1 AND berlaku_sampai IS NULL AND berlaku_mulai >= $2::date",
+        [id_karyawan, start],
+      );
+
       const result = await client.query(
-        `INSERT INTO penempatan_karyawan (id_karyawan, id_cabang, berlaku_mulai, berlaku_sampai)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id_penempatan, id_karyawan, id_cabang, berlaku_mulai AS tanggal_mulai, berlaku_sampai AS tanggal_selesai`,
-        [id_karyawan, id_cabang, start, end],
+        `INSERT INTO penempatan_karyawan (id_karyawan, id_cabang, id_jadwal_umum, berlaku_mulai, berlaku_sampai)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id_penempatan, id_karyawan, id_cabang, id_jadwal_umum, berlaku_mulai AS tanggal_mulai, berlaku_sampai AS tanggal_selesai`,
+        [id_karyawan, id_cabang, resolvedScheduleId, start, end],
       );
       await client.query("COMMIT");
       res.status(201).json({ success: true, data: result.rows[0] });
@@ -573,7 +624,7 @@ router.post(
       longitude,
       lintang,
       bujur,
-      radius_meter = 100,
+      radius_meter = DEFAULT_BRANCH_RADIUS_METER,
       kode_qr,
     } = req.body || {};
     const lat = latitude ?? lintang;
@@ -592,8 +643,8 @@ router.post(
         "Kode, nama, latitude (-90..90), dan longitude (-180..180) wajib valid.",
       );
     }
-    const radiusNum = Number(radius_meter);
-    if (!Number.isFinite(radiusNum) || radiusNum < 1 || radiusNum > 10000) {
+    const radiusNum = parseValidRadiusMeter(radius_meter);
+    if (radiusNum === null) {
       return sendError(res, 400, "Radius cabang harus antara 1 s.d. 10.000 meter.");
     }
     const qr =
@@ -609,7 +660,7 @@ router.post(
         tautan_google_maps || null,
         Number(lat),
         Number(lng),
-        Math.round(radiusNum),
+        radiusNum,
         qr,
       ],
     );
@@ -650,11 +701,11 @@ router.patch(
       updateData.bujur = Number(lng);
     }
     if (body.radius_meter !== undefined) {
-      const r = Number(body.radius_meter);
-      if (!Number.isFinite(r) || r < 1 || r > 10000) {
+      const r = parseValidRadiusMeter(body.radius_meter);
+      if (r === null) {
         return sendError(res, 400, "Radius cabang harus antara 1 s.d. 10.000 meter.");
       }
-      updateData.radius_meter = Math.round(r);
+      updateData.radius_meter = r;
     }
     if (body.status_cabang !== undefined) {
       if (!["aktif", "nonaktif"].includes(body.status_cabang)) {
@@ -746,13 +797,16 @@ router.get(
   asyncHandler(async (req, res) => {
     const result = await pool.query(
       `SELECT ju.id_jadwal_umum, ju.id_cabang, c.nama_cabang,
-              COALESCE(c.nama_cabang || ' Reguler', 'Reguler') AS nama_jadwal,
+              COALESCE(c.radius_meter, $1) AS radius_meter,
+              ju.kode_jadwal,
+              COALESCE(NULLIF(TRIM(ju.nama_jadwal), ''), c.nama_cabang || ' Reguler', 'Shift Reguler') AS nama_jadwal,
               ju.jam_masuk AS jam_mulai, ju.jam_pulang AS jam_selesai,
               ju.toleransi_menit,
               EXTRACT(DOW FROM CURRENT_DATE)::int AS hari
        FROM jadwal_umum_cabang ju
        JOIN cabang c ON c.id_cabang = ju.id_cabang
-       ORDER BY c.nama_cabang`,
+       ORDER BY c.nama_cabang ASC, ju.jam_masuk ASC, ju.id_jadwal_umum ASC`,
+      [DEFAULT_BRANCH_RADIUS_METER],
     );
     res.json({ success: true, data: result.rows });
   }),
@@ -763,21 +817,36 @@ router.post(
   asyncHandler(async (req, res) => {
     const {
       kode_jadwal,
+      nama_jadwal,
       jam_mulai,
+      jam_masuk,
       jam_selesai,
+      jam_pulang,
       toleransi_menit = 10,
       id_cabang,
     } = req.body || {};
-    if (!jam_mulai || !isValidTimeString(jam_mulai)) {
+    const inTime = jam_masuk || jam_mulai;
+    const outTime = jam_pulang !== undefined ? jam_pulang : jam_selesai;
+
+    if (!inTime || !isValidTimeString(inTime)) {
       return sendError(res, 400, "Jam mulai jadwal wajib valid (HH:MM).");
     }
-    if (jam_selesai && !isValidTimeString(jam_selesai)) {
+    if (outTime && !isValidTimeString(outTime)) {
       return sendError(res, 400, "Jam selesai jadwal tidak valid (HH:MM).");
     }
     const tol = Number(toleransi_menit);
     if (!Number.isFinite(tol) || tol < 0 || tol > 240) {
       return sendError(res, 400, "Toleransi keterlambatan harus 0 s.d. 240 menit.");
     }
+
+    if (nama_jadwal !== undefined && nama_jadwal !== null && typeof nama_jadwal !== "string") {
+      return sendError(res, 400, "Nama jadwal tidak valid.");
+    }
+    const cleanScheduleName =
+      typeof nama_jadwal === "string" && nama_jadwal.trim()
+        ? nama_jadwal.trim().slice(0, 100)
+        : "Shift Reguler";
+    const cleanScheduleCode = normalizeScheduleCode(kode_jadwal || cleanScheduleName);
 
     let targetCabangId = id_cabang;
     if (targetCabangId !== undefined && targetCabangId !== null && targetCabangId !== "") {
@@ -803,10 +872,10 @@ router.post(
     }
 
     const result = await pool.query(
-      `INSERT INTO jadwal_umum_cabang (id_cabang, jam_masuk, jam_pulang, toleransi_menit, berlaku_mulai)
-       VALUES ($1, $2, $3, $4, CURRENT_DATE)
-       RETURNING id_jadwal_umum, id_cabang, jam_masuk AS jam_mulai, jam_pulang AS jam_selesai, toleransi_menit, berlaku_mulai`,
-      [targetCabangId, jam_mulai, jam_selesai || null, Math.round(tol)],
+      `INSERT INTO jadwal_umum_cabang (id_cabang, kode_jadwal, nama_jadwal, jam_masuk, jam_pulang, toleransi_menit, berlaku_mulai)
+       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_DATE)
+       RETURNING id_jadwal_umum, id_cabang, kode_jadwal, nama_jadwal, jam_masuk AS jam_mulai, jam_pulang AS jam_selesai, toleransi_menit, berlaku_mulai`,
+      [targetCabangId, cleanScheduleCode, cleanScheduleName, inTime, outTime || null, Math.round(tol)],
     );
     res.status(201).json({ success: true, data: result.rows[0] });
   }),
@@ -819,17 +888,32 @@ router.patch(
       return sendError(res, 400, "ID jadwal tidak valid.");
     }
     const {
+      kode_jadwal,
+      nama_jadwal,
       jam_mulai,
       jam_masuk,
       jam_selesai,
       jam_pulang,
       toleransi_menit,
       id_cabang,
+      radius_meter,
     } = req.body || {};
     const inTime = jam_masuk || jam_mulai;
-    const outTime = jam_pulang || jam_selesai;
+    const outTime = jam_pulang !== undefined ? jam_pulang : jam_selesai;
 
     const updateData = {};
+    if (nama_jadwal !== undefined) {
+      if (typeof nama_jadwal !== "string" || !nama_jadwal.trim() || nama_jadwal.trim().length > 100) {
+        return sendError(res, 400, "Nama jadwal wajib diisi (maksimal 100 karakter).");
+      }
+      updateData.nama_jadwal = nama_jadwal.trim();
+      if (kode_jadwal === undefined) {
+        updateData.kode_jadwal = normalizeScheduleCode(updateData.nama_jadwal);
+      }
+    }
+    if (kode_jadwal !== undefined) {
+      updateData.kode_jadwal = normalizeScheduleCode(kode_jadwal, updateData.kode_jadwal || "REGULER");
+    }
     if (inTime !== undefined) {
       if (!isValidTimeString(inTime)) {
         return sendError(res, 400, "Jam masuk tidak valid.");
@@ -856,22 +940,66 @@ router.patch(
       updateData.id_cabang = Number(id_cabang);
     }
 
-    const entries = Object.entries(updateData);
-    if (!entries.length)
-      return sendError(res, 400, "Tidak ada data perubahan jadwal.");
-    const set = entries.map(([k], i) => `${k}=$${i + 1}`).join(", ");
-    const values = entries.map(([, v]) => v);
+    let parsedRadius = null;
+    if (radius_meter !== undefined && radius_meter !== null && radius_meter !== "") {
+      parsedRadius = parseValidRadiusMeter(radius_meter);
+      if (parsedRadius === null) {
+        return sendError(res, 400, "Radius cabang harus antara 1 s.d. 10.000 meter.");
+      }
+    }
 
-    const result = await pool.query(
-      `UPDATE jadwal_umum_cabang
-       SET ${set}
-       WHERE id_jadwal_umum = $${values.length + 1}
-       RETURNING id_jadwal_umum, id_cabang, jam_masuk AS jam_mulai, jam_pulang AS jam_selesai, toleransi_menit, berlaku_mulai`,
-      [...values, req.params.id],
-    );
-    if (!result.rows[0])
-      return sendError(res, 404, "Jadwal shift tidak ditemukan.");
-    res.json({ success: true, data: result.rows[0] });
+    const entries = Object.entries(updateData);
+    if (!entries.length && parsedRadius === null) {
+      return sendError(res, 400, "Tidak ada data perubahan jadwal.");
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      let updatedSchedule;
+      if (entries.length > 0) {
+        const set = entries.map(([k], i) => `${k}=$${i + 1}`).join(", ");
+        const values = entries.map(([, v]) => v);
+        const schedRes = await client.query(
+          `UPDATE jadwal_umum_cabang
+           SET ${set}
+           WHERE id_jadwal_umum = $${values.length + 1}
+           RETURNING id_jadwal_umum, id_cabang, kode_jadwal, nama_jadwal, jam_masuk AS jam_mulai, jam_pulang AS jam_selesai, toleransi_menit, berlaku_mulai`,
+          [...values, req.params.id],
+        );
+        updatedSchedule = schedRes.rows[0];
+      } else {
+        const schedRes = await client.query(
+          `SELECT id_jadwal_umum, id_cabang, kode_jadwal, nama_jadwal, jam_masuk AS jam_mulai, jam_pulang AS jam_selesai, toleransi_menit, berlaku_mulai
+           FROM jadwal_umum_cabang
+           WHERE id_jadwal_umum = $1`,
+          [req.params.id],
+        );
+        updatedSchedule = schedRes.rows[0];
+      }
+
+      if (!updatedSchedule) {
+        await client.query("ROLLBACK");
+        return sendError(res, 404, "Jadwal shift tidak ditemukan.");
+      }
+
+      if (parsedRadius !== null) {
+        await client.query(
+          "UPDATE cabang SET radius_meter = $1, diperbarui_pada = NOW() WHERE id_cabang = $2",
+          [parsedRadius, updatedSchedule.id_cabang],
+        );
+        updatedSchedule.radius_meter = parsedRadius;
+      }
+
+      await client.query("COMMIT");
+      res.json({ success: true, data: updatedSchedule });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }),
 );
 

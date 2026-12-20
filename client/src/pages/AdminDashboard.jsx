@@ -16,6 +16,54 @@ const monthsList = [
   "Juli", "Agustus", "September", "Oktober", "November", "Desember",
 ];
 const preferredBranchOrder = ["pakuan", "botani", "azimar", "warung nangka", "ats", "ciapus"];
+const DEFAULT_BRANCH_RADIUS_METER = 20;
+const CUSTOM_OPTION_VALUE = "__CUSTOM__";
+
+const SHIFT_TEMPLATE_OPTIONS = [
+  { value: "Shift Reguler", kode: "REGULER", jam_mulai: "10:00", jam_selesai: "22:00", toleransi_menit: 10 },
+  { value: "Shift Pagi", kode: "SHIFT_PAGI", jam_mulai: "09:00", jam_selesai: "14:00", toleransi_menit: 10 },
+  { value: "Shift Siang", kode: "SHIFT_SIANG", jam_mulai: "14:00", jam_selesai: "22:00", toleransi_menit: 10 },
+];
+
+const TIME_DROPLIST_OPTIONS = Array.from({ length: 36 }, (_, idx) => {
+  const totalMins = 6 * 60 + idx * 30;
+  const hh = String(Math.floor(totalMins / 60)).padStart(2, "0");
+  const mm = String(totalMins % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+});
+
+const TOLERANCE_DROPLIST_OPTIONS = [0, 5, 10, 15, 20, 30, 45, 60];
+const RADIUS_DROPLIST_OPTIONS = [10, 15, 20, 25, 30, 50, 75, 100, 150, 200, 350, 500];
+
+function buildTimeOptions(currentValue) {
+  const val = String(currentValue || "").slice(0, 5);
+  if (!val || TIME_DROPLIST_OPTIONS.includes(val)) {
+    return TIME_DROPLIST_OPTIONS;
+  }
+  return [...TIME_DROPLIST_OPTIONS, val].sort();
+}
+
+function buildNumericOptions(baseList, currentValue) {
+  const num = Number(currentValue);
+  if (!Number.isFinite(num) || baseList.includes(num)) {
+    return baseList;
+  }
+  return [...baseList, num].sort((a, b) => a - b);
+}
+
+function getShiftBadgeStyle(namaJadwal) {
+  const lower = String(namaJadwal || "").toLowerCase();
+  if (lower.includes("pagi")) {
+    return { background: "#fef3c7", color: "#b45309", border: "1px solid #fde68a" };
+  }
+  if (lower.includes("siang") || lower.includes("sore")) {
+    return { background: "#e0e7ff", color: "#3730a3", border: "1px solid #c7d2fe" };
+  }
+  if (lower.includes("full")) {
+    return { background: "#dcfce7", color: "#15803d", border: "1px solid #bbf7d0" };
+  }
+  return { background: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1" };
+}
 
 function formatDateStrID(val) {
   if (!val) return "-";
@@ -116,16 +164,22 @@ export default function AdminDashboard() {
 
   // Kelola Cabang Modal state
   const [selectedBranchForKelola, setSelectedBranchForKelola] = useState(null);
+  const [branchRadiusDraft, setBranchRadiusDraft] = useState(DEFAULT_BRANCH_RADIUS_METER);
+  const [savingBranchRadius, setSavingBranchRadius] = useState(false);
   const [deletingBranch, setDeletingBranch] = useState(false);
 
   // Kelola Jadwal Modal state
   const [selectedScheduleForKelola, setSelectedScheduleForKelola] = useState(null);
   const [editScheduleForm, setEditScheduleForm] = useState({
     id_cabang: "",
-    nama_jadwal: "",
+    nama_jadwal: "Shift Reguler",
+    custom_nama_jadwal: "",
+    kode_jadwal: "REGULER",
     jam_mulai: "10:00",
     jam_selesai: "22:00",
     toleransi_menit: 10,
+    radius_meter: DEFAULT_BRANCH_RADIUS_METER,
+    custom_radius_meter: "",
   });
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [deletingSchedule, setDeletingSchedule] = useState(false);
@@ -169,6 +223,7 @@ export default function AdminDashboard() {
   }));
   const [placementForm, setPlacementForm] = useState(() => ({
     id_cabang: "",
+    id_jadwal_umum: "",
     tanggal_mulai: new Date().toISOString().slice(0, 10),
   }));
   const [branchForm, setBranchForm] = useState({
@@ -177,12 +232,13 @@ export default function AdminDashboard() {
     alamat: "",
     latitude: "",
     longitude: "",
-    radius_meter: 100,
+    radius_meter: DEFAULT_BRANCH_RADIUS_METER,
     kode_qr: "",
   });
   const [scheduleForm, setScheduleForm] = useState({
     id_cabang: "",
     nama_jadwal: "Shift Reguler",
+    custom_nama_jadwal: "",
     kode_jadwal: "REGULER",
     jam_mulai: "10:00",
     jam_selesai: "22:00",
@@ -465,6 +521,10 @@ export default function AdminDashboard() {
     [submissions],
   );
 
+  const placementSchedules = schedules.filter(
+    (schedule) => String(schedule.id_cabang) === String(placementForm.id_cabang),
+  );
+
   // Laporan & Rekap Bulanan helpers & computations
   const handleMonthChange = (e) => {
     const val = e.target.value;
@@ -731,6 +791,9 @@ export default function AdminDashboard() {
     setKelolaTab("cabang");
     setPlacementForm({
       id_cabang: emp.penempatan?.[0]?.id_cabang ? String(emp.penempatan[0].id_cabang) : "",
+      id_jadwal_umum: emp.penempatan?.[0]?.id_jadwal_umum
+        ? String(emp.penempatan[0].id_jadwal_umum)
+        : "",
       tanggal_mulai: emp.penempatan?.[0]?.tanggal_mulai ? String(emp.penempatan[0].tanggal_mulai).slice(0, 10) : currentTime.toISOString().slice(0, 10),
     });
     setKelolaDaysOff(Array.isArray(emp.hari_libur) ? [...emp.hari_libur] : []);
@@ -766,16 +829,24 @@ export default function AdminDashboard() {
       setError("Silakan pilih cabang penempatan terlebih dahulu.");
       return;
     }
+    if (placementSchedules.length > 0 && !placementForm.id_jadwal_umum) {
+      setError("Silakan pilih shift untuk cabang penempatan.");
+      return;
+    }
     try {
       setSavingPlacement(true);
       await api.post("/admin/placements", {
         id_karyawan: selectedEmployeeForKelola.id_karyawan,
         id_cabang: placementForm.id_cabang,
+        id_jadwal_umum: placementForm.id_jadwal_umum || null,
         tanggal_mulai: placementForm.tanggal_mulai,
       });
       setActionMessage(`Penempatan cabang karyawan ${selectedEmployeeForKelola.nama_lengkap} berhasil diperbarui.`);
       loadAdminData();
       const chosenBranch = branches.find((b) => String(b.id_cabang) === String(placementForm.id_cabang));
+      const chosenSchedule = placementSchedules.find(
+        (schedule) => String(schedule.id_jadwal_umum) === String(placementForm.id_jadwal_umum),
+      );
       if (chosenBranch) {
         setSelectedEmployeeForKelola((prev) =>
           prev
@@ -785,6 +856,10 @@ export default function AdminDashboard() {
                   {
                     id_cabang: chosenBranch.id_cabang,
                     nama_cabang: chosenBranch.nama_cabang,
+                    id_jadwal_umum: chosenSchedule?.id_jadwal_umum || null,
+                    nama_jadwal: chosenSchedule?.nama_jadwal || null,
+                    jam_mulai: chosenSchedule?.jam_mulai || null,
+                    jam_selesai: chosenSchedule?.jam_selesai || null,
                     tanggal_mulai: placementForm.tanggal_mulai,
                   },
                 ],
@@ -841,7 +916,7 @@ export default function AdminDashboard() {
         ...branchForm,
         latitude: parseFloat(branchForm.latitude),
         longitude: parseFloat(branchForm.longitude),
-        radius_meter: parseInt(branchForm.radius_meter) || 100,
+        radius_meter: parseInt(branchForm.radius_meter, 10) || DEFAULT_BRANCH_RADIUS_METER,
       });
       setIsAddBranchModalOpen(false);
       setBranchForm({
@@ -850,13 +925,37 @@ export default function AdminDashboard() {
         alamat: "",
         latitude: "",
         longitude: "",
-        radius_meter: 100,
+        radius_meter: DEFAULT_BRANCH_RADIUS_METER,
         kode_qr: "",
       });
       setActionMessage("Cabang baru berhasil ditambahkan.");
       loadAdminData();
     } catch (err) {
       setError(err.message || "Gagal menambahkan cabang.");
+    }
+  };
+
+  // Handler: Update Radius Cabang dari Modal Kelola Cabang
+  const handleSaveBranchRadiusFromModal = async (e) => {
+    e.preventDefault();
+    if (!selectedBranchForKelola) return;
+    const radiusValue = Number(branchRadiusDraft);
+    if (!Number.isFinite(radiusValue) || radiusValue < 1 || radiusValue > 10000) {
+      setError("Radius cabang harus antara 1 s.d. 10.000 meter.");
+      return;
+    }
+    try {
+      setSavingBranchRadius(true);
+      await api.patch(`/admin/branches/${selectedBranchForKelola.id_cabang}`, {
+        radius_meter: Math.round(radiusValue),
+      });
+      setSelectedBranchForKelola({ ...selectedBranchForKelola, radius_meter: Math.round(radiusValue) });
+      setActionMessage(`Radius cabang ${selectedBranchForKelola.nama_cabang} berhasil diperbarui menjadi ${Math.round(radiusValue)} meter.`);
+      loadAdminData();
+    } catch (err) {
+      setError(err.message || "Gagal memperbarui radius cabang.");
+    } finally {
+      setSavingBranchRadius(false);
     }
   };
 
@@ -904,41 +1003,75 @@ export default function AdminDashboard() {
   // Handler: Tambah Jadwal Shift
   const handleAddSchedule = async (e) => {
     e.preventDefault();
+    const resolvedScheduleName =
+      scheduleForm.nama_jadwal === CUSTOM_OPTION_VALUE
+        ? scheduleForm.custom_nama_jadwal.trim()
+        : scheduleForm.nama_jadwal.trim();
+    if (!resolvedScheduleName) {
+      setError("Nama jadwal wajib dipilih atau diisi.");
+      return;
+    }
     try {
       await api.post("/admin/schedules", {
-        ...scheduleForm,
-        toleransi_menit: parseInt(scheduleForm.toleransi_menit) || 10,
+        id_cabang: scheduleForm.id_cabang,
+        nama_jadwal: resolvedScheduleName,
+        kode_jadwal: scheduleForm.kode_jadwal || resolvedScheduleName,
+        jam_mulai: scheduleForm.jam_mulai,
+        jam_selesai: scheduleForm.jam_selesai || null,
+        toleransi_menit: Number(scheduleForm.toleransi_menit) || 0,
       });
       setIsAddScheduleModalOpen(false);
       setScheduleForm({
         id_cabang: "",
         nama_jadwal: "Shift Reguler",
+        custom_nama_jadwal: "",
         kode_jadwal: "REGULER",
         jam_mulai: "10:00",
         jam_selesai: "22:00",
         toleransi_menit: 10,
       });
-      setActionMessage("Jadwal shift kerja berhasil ditambahkan.");
+      setActionMessage(`Jadwal "${resolvedScheduleName}" berhasil ditambahkan.`);
       loadAdminData();
     } catch (err) {
       setError(err.message || "Gagal menambahkan jadwal shift.");
     }
   };
 
-  // Handler: Update Jadwal Shift
+  // Handler: Update Jadwal Shift & Radius Cabang
   const handleUpdateSchedule = async (e) => {
     e.preventDefault();
     if (!selectedScheduleForKelola) return;
+    const resolvedScheduleName =
+      editScheduleForm.nama_jadwal === CUSTOM_OPTION_VALUE
+        ? editScheduleForm.custom_nama_jadwal.trim()
+        : editScheduleForm.nama_jadwal.trim();
+    if (!resolvedScheduleName) {
+      setError("Nama jadwal wajib dipilih atau diisi.");
+      return;
+    }
+    const resolvedRadius =
+      editScheduleForm.radius_meter === CUSTOM_OPTION_VALUE
+        ? Number(editScheduleForm.custom_radius_meter)
+        : Number(editScheduleForm.radius_meter);
+    if (!Number.isFinite(resolvedRadius) || resolvedRadius < 1 || resolvedRadius > 10000) {
+      setError("Radius cabang harus antara 1 s.d. 10.000 meter.");
+      return;
+    }
+
     try {
       setSavingSchedule(true);
       await api.patch(`/admin/schedules/${selectedScheduleForKelola.id_jadwal_umum}`, {
+        id_cabang: editScheduleForm.id_cabang ? parseInt(editScheduleForm.id_cabang, 10) : undefined,
+        nama_jadwal: resolvedScheduleName,
         jam_mulai: editScheduleForm.jam_mulai,
         jam_selesai: editScheduleForm.jam_selesai || null,
-        toleransi_menit: parseInt(editScheduleForm.toleransi_menit) || 10,
-        id_cabang: editScheduleForm.id_cabang ? parseInt(editScheduleForm.id_cabang) : undefined,
+        toleransi_menit: Number(editScheduleForm.toleransi_menit) || 0,
+        radius_meter: Math.round(resolvedRadius),
       });
       setSelectedScheduleForKelola(null);
-      setActionMessage("Jadwal shift kerja berhasil diperbarui.");
+      setActionMessage(
+        `Jadwal "${resolvedScheduleName}" & radius cabang (${Math.round(resolvedRadius)} meter) berhasil diperbarui.`,
+      );
       loadAdminData();
     } catch (err) {
       setError(err.message || "Gagal memperbarui jadwal shift.");
@@ -1896,6 +2029,7 @@ export default function AdminDashboard() {
                             emp.penempatan && emp.penempatan.length > 0
                               ? emp.penempatan[0].nama_cabang
                               : null;
+                          const activeSchedule = emp.penempatan?.[0]?.nama_jadwal;
                           return (
                             <tr key={emp.id_karyawan}>
                               <td><strong>{emp.nip}</strong></td>
@@ -1923,7 +2057,14 @@ export default function AdminDashboard() {
                                     }}
                                   >
                                     <span className="emp-status-dot" />
-                                    Mimici {activeBranch}
+                                    <span>
+                                      Mimici {activeBranch}
+                                      {activeSchedule && (
+                                        <span style={{ display: "block", color: "#475569", fontWeight: 500 }}>
+                                          {activeSchedule}
+                                        </span>
+                                      )}
+                                    </span>
                                   </span>
                                 ) : (
                                   <span style={{ color: "#94a3b8", fontSize: "12.5px" }}>Belum ditempatkan</span>
@@ -2089,7 +2230,10 @@ export default function AdminDashboard() {
                               <button
                                 type="button"
                                 className="admin-btn admin-btn-sm admin-btn-outline"
-                                onClick={() => setSelectedBranchForKelola(br)}
+                                onClick={() => {
+                                  setSelectedBranchForKelola(br);
+                                  setBranchRadiusDraft(br.radius_meter ?? DEFAULT_BRANCH_RADIUS_METER);
+                                }}
                               >
                                 Kelola
                               </button>
@@ -2147,6 +2291,7 @@ export default function AdminDashboard() {
                     <thead>
                       <tr>
                         <th>Cabang</th>
+                        <th>Radius Cabang</th>
                         <th>Hari</th>
                         <th>Nama Jadwal</th>
                         <th>Jam Masuk</th>
@@ -2158,14 +2303,43 @@ export default function AdminDashboard() {
                     <tbody>
                       {schedules.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="empty-cell">Belum ada jadwal shift yang terdaftar.</td>
+                          <td colSpan={8} className="empty-cell">Belum ada jadwal shift yang terdaftar.</td>
                         </tr>
                       ) : (
                         schedules.map((sch) => (
                           <tr key={sch.id_jadwal_umum}>
                             <td><strong>Mimici {sch.nama_cabang}</strong></td>
+                            <td>
+                              <span
+                                style={{
+                                  display: "inline-block",
+                                  padding: "3px 10px",
+                                  borderRadius: "9999px",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  background: "#ecfeff",
+                                  color: "#0e7490",
+                                  border: "1px solid #cffafe",
+                                }}
+                              >
+                                {sch.radius_meter ?? DEFAULT_BRANCH_RADIUS_METER} meter
+                              </span>
+                            </td>
                             <td>{DAYS_ID[sch.hari] || "Setiap Hari"}</td>
-                            <td>{sch.nama_jadwal}</td>
+                            <td>
+                              <span
+                                style={{
+                                  display: "inline-block",
+                                  padding: "4px 10px",
+                                  borderRadius: "8px",
+                                  fontSize: "12.5px",
+                                  fontWeight: 700,
+                                  ...getShiftBadgeStyle(sch.nama_jadwal),
+                                }}
+                              >
+                                {sch.nama_jadwal}
+                              </span>
+                            </td>
                             <td><strong>{String(sch.jam_mulai).slice(0, 5)} WIB</strong></td>
                             <td>{sch.jam_selesai ? `${String(sch.jam_selesai).slice(0, 5)} WIB` : "-"}</td>
                             <td>
@@ -2178,13 +2352,24 @@ export default function AdminDashboard() {
                                 type="button"
                                 className="admin-btn admin-btn-sm admin-btn-outline"
                                 onClick={() => {
+                                  const branchObj = branches.find(
+                                    (b) => String(b.id_cabang) === String(sch.id_cabang),
+                                  );
+                                  const currentRadius =
+                                    sch.radius_meter ??
+                                    branchObj?.radius_meter ??
+                                    DEFAULT_BRANCH_RADIUS_METER;
                                   setSelectedScheduleForKelola(sch);
                                   setEditScheduleForm({
-                                    id_cabang: sch.id_cabang || "",
-                                    nama_jadwal: sch.nama_jadwal || "",
+                                    id_cabang: String(sch.id_cabang || ""),
+                                    nama_jadwal: sch.nama_jadwal || "Shift Reguler",
+                                    custom_nama_jadwal: "",
+                                    kode_jadwal: sch.kode_jadwal || "REGULER",
                                     jam_mulai: String(sch.jam_mulai).slice(0, 5),
                                     jam_selesai: sch.jam_selesai ? String(sch.jam_selesai).slice(0, 5) : "",
                                     toleransi_menit: sch.toleransi_menit ?? 10,
+                                    radius_meter: currentRadius,
+                                    custom_radius_meter: String(currentRadius),
                                   });
                                 }}
                               >
@@ -3371,7 +3556,13 @@ export default function AdminDashboard() {
                   <div style={{ marginBottom: "16px", padding: "12px 16px", background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: "10px", color: "#0369a1", fontSize: "13px" }}>
                     📍 <strong>Status Penempatan Saat Ini:</strong>{" "}
                     {selectedEmployeeForKelola.penempatan && selectedEmployeeForKelola.penempatan.length > 0 ? (
-                      <span>Ditempatkan di <strong>Mimici {selectedEmployeeForKelola.penempatan[0].nama_cabang}</strong> sejak {formatDate(selectedEmployeeForKelola.penempatan[0].tanggal_mulai)}</span>
+                      <span>
+                        Ditempatkan di <strong>Mimici {selectedEmployeeForKelola.penempatan[0].nama_cabang}</strong>
+                        {selectedEmployeeForKelola.penempatan[0].nama_jadwal
+                          ? ` - ${selectedEmployeeForKelola.penempatan[0].nama_jadwal}`
+                          : ""}
+                        {" "}sejak {formatDate(selectedEmployeeForKelola.penempatan[0].tanggal_mulai)}
+                      </span>
                     ) : (
                       <span>Belum ditempatkan di cabang mana pun.</span>
                     )}
@@ -3383,13 +3574,46 @@ export default function AdminDashboard() {
                       <select
                         className="admin-form-select"
                         value={placementForm.id_cabang}
-                        onChange={(e) => setPlacementForm({ ...placementForm, id_cabang: e.target.value })}
+                        onChange={(e) =>
+                          setPlacementForm({
+                            ...placementForm,
+                            id_cabang: e.target.value,
+                            id_jadwal_umum: "",
+                          })
+                        }
                         required
                       >
                         <option value="">-- Pilih Cabang Mimici --</option>
                         {branches.map((b) => (
                           <option key={b.id_cabang} value={b.id_cabang}>
                             Mimici {b.nama_cabang} ({b.kode_cabang}) - Radius {b.radius_meter}m
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="admin-form-group">
+                      <label className="admin-form-label">Pilih Shift{placementSchedules.length > 0 ? " *" : ""}</label>
+                      <select
+                        className="admin-form-select"
+                        value={placementForm.id_jadwal_umum}
+                        onChange={(e) =>
+                          setPlacementForm({ ...placementForm, id_jadwal_umum: e.target.value })
+                        }
+                        required={placementSchedules.length > 0}
+                        disabled={!placementForm.id_cabang || placementSchedules.length === 0}
+                      >
+                        <option value="">
+                          {!placementForm.id_cabang
+                            ? "-- Pilih cabang terlebih dahulu --"
+                            : placementSchedules.length === 0
+                              ? "-- Tidak ada shift terdaftar --"
+                              : "-- Pilih Shift --"}
+                        </option>
+                        {placementSchedules.map((schedule) => (
+                          <option key={schedule.id_jadwal_umum} value={schedule.id_jadwal_umum}>
+                            {schedule.nama_jadwal} ({String(schedule.jam_mulai || "").slice(0, 5)}
+                            {schedule.jam_selesai ? ` - ${String(schedule.jam_selesai).slice(0, 5)}` : ""})
                           </option>
                         ))}
                       </select>
@@ -3812,11 +4036,16 @@ export default function AdminDashboard() {
                     <label className="admin-form-label">Radius Geofencing (Meter) *</label>
                     <input
                       type="number"
+                      min="1"
+                      max="10000"
                       className="admin-form-input"
                       value={branchForm.radius_meter}
                       onChange={(e) => setBranchForm({ ...branchForm, radius_meter: e.target.value })}
                       required
                     />
+                    <small style={{ color: "#64748b", fontSize: "11.5px", marginTop: "4px", display: "block" }}>
+                      Aturan default radius cabang: {DEFAULT_BRANCH_RADIUS_METER} meter.
+                    </small>
                   </div>
 
                   <div className="admin-form-group">
@@ -3877,70 +4106,110 @@ export default function AdminDashboard() {
                     <option value="">-- Pilih Cabang --</option>
                     {branches.map((b) => (
                       <option key={b.id_cabang} value={b.id_cabang}>
-                        Mimici {b.nama_cabang} ({b.kode_cabang})
+                        Mimici {b.nama_cabang} ({b.kode_cabang}) - Radius {b.radius_meter ?? DEFAULT_BRANCH_RADIUS_METER}m
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div className="admin-form-grid-2">
-                  <div className="admin-form-group">
-                    <label className="admin-form-label">Kode Jadwal *</label>
-                    <input
-                      type="text"
-                      className="admin-form-input"
-                      placeholder="Contoh: SHIFT_PAGI"
-                      value={scheduleForm.kode_jadwal}
-                      onChange={(e) => setScheduleForm({ ...scheduleForm, kode_jadwal: e.target.value })}
-                      required
-                    />
-                  </div>
-
-                  <div className="admin-form-group">
-                    <label className="admin-form-label">Nama Jadwal *</label>
-                    <input
-                      type="text"
-                      className="admin-form-input"
-                      placeholder="Contoh: Shift Pagi Reguler"
-                      value={scheduleForm.nama_jadwal}
-                      onChange={(e) => setScheduleForm({ ...scheduleForm, nama_jadwal: e.target.value })}
-                      required
-                    />
-                  </div>
+                <div className="admin-form-group">
+                  <label className="admin-form-label">Nama Jadwal / Tipe Shift *</label>
+                  <select
+                    className="admin-form-select"
+                    value={scheduleForm.nama_jadwal}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === CUSTOM_OPTION_VALUE) {
+                        setScheduleForm({
+                          ...scheduleForm,
+                          nama_jadwal: CUSTOM_OPTION_VALUE,
+                          kode_jadwal: "CUSTOM_SHIFT",
+                        });
+                        return;
+                      }
+                      const preset = SHIFT_TEMPLATE_OPTIONS.find((item) => item.value === val);
+                      setScheduleForm({
+                        ...scheduleForm,
+                        nama_jadwal: val,
+                        kode_jadwal: preset ? preset.kode : val.toUpperCase().replace(/[^A-Z0-9]+/g, "_"),
+                        jam_mulai: preset ? preset.jam_mulai : scheduleForm.jam_mulai,
+                        jam_selesai: preset ? preset.jam_selesai : scheduleForm.jam_selesai,
+                        toleransi_menit: preset ? preset.toleransi_menit : scheduleForm.toleransi_menit,
+                      });
+                    }}
+                    required
+                  >
+                    {SHIFT_TEMPLATE_OPTIONS.map((tpl) => (
+                      <option key={tpl.kode} value={tpl.value}>
+                        {tpl.value} ({tpl.jam_mulai} - {tpl.jam_selesai} WIB)
+                      </option>
+                    ))}
+                    <option value={CUSTOM_OPTION_VALUE}>Lainnya (Isi Nama Jadwal Manual)...</option>
+                  </select>
                 </div>
+
+                {scheduleForm.nama_jadwal === CUSTOM_OPTION_VALUE && (
+                  <div className="admin-form-group">
+                    <label className="admin-form-label">Nama Jadwal Kustom *</label>
+                    <input
+                      type="text"
+                      className="admin-form-input"
+                      placeholder="Contoh: Shift Pagi Weekend"
+                      value={scheduleForm.custom_nama_jadwal}
+                      onChange={(e) => setScheduleForm({ ...scheduleForm, custom_nama_jadwal: e.target.value })}
+                      required
+                    />
+                  </div>
+                )}
 
                 <div className="admin-form-grid-2">
                   <div className="admin-form-group">
                     <label className="admin-form-label">Jam Masuk *</label>
-                    <input
-                      type="time"
-                      className="admin-form-input"
+                    <select
+                      className="admin-form-select"
                       value={scheduleForm.jam_mulai}
                       onChange={(e) => setScheduleForm({ ...scheduleForm, jam_mulai: e.target.value })}
                       required
-                    />
+                    >
+                      {buildTimeOptions(scheduleForm.jam_mulai).map((timeOpt) => (
+                        <option key={timeOpt} value={timeOpt}>
+                          {timeOpt} WIB
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="admin-form-group">
                     <label className="admin-form-label">Jam Pulang</label>
-                    <input
-                      type="time"
-                      className="admin-form-input"
+                    <select
+                      className="admin-form-select"
                       value={scheduleForm.jam_selesai}
                       onChange={(e) => setScheduleForm({ ...scheduleForm, jam_selesai: e.target.value })}
-                    />
+                    >
+                      <option value="">-- Tidak Ditentukan --</option>
+                      {buildTimeOptions(scheduleForm.jam_selesai).map((timeOpt) => (
+                        <option key={timeOpt} value={timeOpt}>
+                          {timeOpt} WIB
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
                 <div className="admin-form-group">
-                  <label className="admin-form-label">Toleransi Keterlambatan (Menit) *</label>
-                  <input
-                    type="number"
-                    className="admin-form-input"
-                    value={scheduleForm.toleransi_menit}
-                    onChange={(e) => setScheduleForm({ ...scheduleForm, toleransi_menit: e.target.value })}
+                  <label className="admin-form-label">Toleransi Keterlambatan *</label>
+                  <select
+                    className="admin-form-select"
+                    value={Number(scheduleForm.toleransi_menit)}
+                    onChange={(e) => setScheduleForm({ ...scheduleForm, toleransi_menit: Number(e.target.value) })}
                     required
-                  />
+                  >
+                    {buildNumericOptions(TOLERANCE_DROPLIST_OPTIONS, scheduleForm.toleransi_menit).map((minOpt) => (
+                      <option key={minOpt} value={minOpt}>
+                        {minOpt} menit
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
               <div className="admin-modal-footer">
@@ -4035,6 +4304,50 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
+              {/* Action 0: Ubah Radius Geofencing Cabang */}
+              <form
+                onSubmit={handleSaveBranchRadiusFromModal}
+                style={{
+                  padding: "14px 16px",
+                  background: "#ffffff",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: "12px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: "14px", color: "#0f172a" }}>
+                      Radius Lokasi Presensi (Meter)
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px" }}>
+                      Aturan default radius cabang: {DEFAULT_BRANCH_RADIUS_METER} meter
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10000"
+                    className="admin-form-input"
+                    style={{ flex: 1 }}
+                    value={branchRadiusDraft}
+                    onChange={(e) => setBranchRadiusDraft(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="submit"
+                    className="admin-btn admin-btn-primary admin-btn-sm"
+                    disabled={savingBranchRadius}
+                  >
+                    {savingBranchRadius ? "Menyimpan..." : "Simpan Radius"}
+                  </button>
+                </div>
+              </form>
+
               {/* Action 1: Toggle Status */}
               <div
                 style={{
@@ -4116,10 +4429,10 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* MODAL KELOLA JADWAL SHIFT (Edit Jam Kerja, Toleransi & Hapus Jadwal) */}
+      {/* MODAL KELOLA JADWAL SHIFT (Edit Shift, Jam Kerja, Toleransi, Radius Cabang & Hapus Jadwal) */}
       {selectedScheduleForKelola && (
         <div className="admin-modal-overlay" onClick={() => !savingSchedule && !deletingSchedule && setSelectedScheduleForKelola(null)}>
-          <div className="admin-modal-box" style={{ maxWidth: "480px" }} onClick={(e) => e.stopPropagation()}>
+          <div className="admin-modal-box" style={{ maxWidth: "520px" }} onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <div className="admin-modal-title">
                 <div
@@ -4140,9 +4453,9 @@ export default function AdminDashboard() {
                   </svg>
                 </div>
                 <div>
-                  <h3 style={{ margin: 0 }}>Kelola Jadwal Shift</h3>
+                  <h3 style={{ margin: 0 }}>Kelola Jadwal Shift & Radius</h3>
                   <div style={{ fontSize: "12.5px", color: "#64748b", marginTop: "2px" }}>
-                    Edit jam kerja, toleransi keterlambatan, atau hapus shift
+                    Atur cabang, nama shift, jam kerja, toleransi, dan radius geofencing via droplist
                   </div>
                 </div>
               </div>
@@ -4163,54 +4476,242 @@ export default function AdminDashboard() {
                   <select
                     className="admin-form-select"
                     value={editScheduleForm.id_cabang}
-                    onChange={(e) => setEditScheduleForm({ ...editScheduleForm, id_cabang: e.target.value })}
+                    onChange={(e) => {
+                      const nextCabangId = e.target.value;
+                      const matchedBranch = branches.find(
+                        (b) => String(b.id_cabang) === String(nextCabangId),
+                      );
+                      const nextRadius =
+                        matchedBranch?.radius_meter ?? DEFAULT_BRANCH_RADIUS_METER;
+                      setEditScheduleForm({
+                        ...editScheduleForm,
+                        id_cabang: nextCabangId,
+                        radius_meter: nextRadius,
+                        custom_radius_meter: String(nextRadius),
+                      });
+                    }}
                     required
                   >
                     {branches.map((b) => (
                       <option key={b.id_cabang} value={b.id_cabang}>
-                        Mimici {b.nama_cabang}
+                        Mimici {b.nama_cabang} (Radius saat ini: {b.radius_meter ?? DEFAULT_BRANCH_RADIUS_METER}m)
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div className="admin-form-row">
+                <div className="admin-form-group">
+                  <label className="admin-form-label">Nama Jadwal / Tipe Shift *</label>
+                  <select
+                    className="admin-form-select"
+                    value={editScheduleForm.nama_jadwal}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === CUSTOM_OPTION_VALUE) {
+                        setEditScheduleForm({
+                          ...editScheduleForm,
+                          nama_jadwal: CUSTOM_OPTION_VALUE,
+                          custom_nama_jadwal:
+                            editScheduleForm.custom_nama_jadwal ||
+                            (selectedScheduleForKelola.nama_jadwal ?? ""),
+                        });
+                        return;
+                      }
+                      const preset = SHIFT_TEMPLATE_OPTIONS.find((item) => item.value === val);
+                      setEditScheduleForm({
+                        ...editScheduleForm,
+                        nama_jadwal: val,
+                        kode_jadwal: preset ? preset.kode : val.toUpperCase().replace(/[^A-Z0-9]+/g, "_"),
+                        jam_mulai: preset ? preset.jam_mulai : editScheduleForm.jam_mulai,
+                        jam_selesai: preset ? preset.jam_selesai : editScheduleForm.jam_selesai,
+                        toleransi_menit: preset ? preset.toleransi_menit : editScheduleForm.toleransi_menit,
+                      });
+                    }}
+                    required
+                  >
+                    {SHIFT_TEMPLATE_OPTIONS.map((tpl) => (
+                      <option key={tpl.kode} value={tpl.value}>
+                        {tpl.value} (Default {tpl.jam_mulai} - {tpl.jam_selesai} WIB)
+                      </option>
+                    ))}
+                    {editScheduleForm.nama_jadwal &&
+                      editScheduleForm.nama_jadwal !== CUSTOM_OPTION_VALUE &&
+                      !SHIFT_TEMPLATE_OPTIONS.some((t) => t.value === editScheduleForm.nama_jadwal) && (
+                        <option value={editScheduleForm.nama_jadwal}>
+                          {editScheduleForm.nama_jadwal}
+                        </option>
+                      )}
+                    <option value={CUSTOM_OPTION_VALUE}>Lainnya (Isi Nama Jadwal Manual)...</option>
+                  </select>
+                  {(() => {
+                    const matchedPreset = SHIFT_TEMPLATE_OPTIONS.find(
+                      (tpl) => tpl.value === editScheduleForm.nama_jadwal,
+                    );
+                    if (
+                      matchedPreset &&
+                      (editScheduleForm.jam_mulai !== matchedPreset.jam_mulai ||
+                        (editScheduleForm.jam_selesai || "") !== matchedPreset.jam_selesai ||
+                        Number(editScheduleForm.toleransi_menit) !== matchedPreset.toleransi_menit)
+                    ) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditScheduleForm({
+                              ...editScheduleForm,
+                              jam_mulai: matchedPreset.jam_mulai,
+                              jam_selesai: matchedPreset.jam_selesai,
+                              toleransi_menit: matchedPreset.toleransi_menit,
+                            })
+                          }
+                          style={{
+                            marginTop: "6px",
+                            padding: "4px 10px",
+                            fontSize: "12px",
+                            fontWeight: 600,
+                            color: "#0284c7",
+                            background: "#f0f9ff",
+                            border: "1px solid #bae6fd",
+                            borderRadius: "6px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Terapkan jam default {matchedPreset.value} ({matchedPreset.jam_mulai} - {matchedPreset.jam_selesai} WIB, toleransi {matchedPreset.toleransi_menit} menit)
+                        </button>
+                      );
+                    }
+                    return null;
+                  })()}
+                </div>
+
+                {editScheduleForm.nama_jadwal === CUSTOM_OPTION_VALUE && (
                   <div className="admin-form-group">
-                    <label className="admin-form-label">Jam Masuk (Mulai) *</label>
+                    <label className="admin-form-label">Nama Jadwal Kustom *</label>
                     <input
-                      type="time"
+                      type="text"
                       className="admin-form-input"
-                      value={editScheduleForm.jam_mulai}
-                      onChange={(e) => setEditScheduleForm({ ...editScheduleForm, jam_mulai: e.target.value })}
+                      placeholder="Contoh: Shift Pagi Khusus"
+                      value={editScheduleForm.custom_nama_jadwal}
+                      onChange={(e) =>
+                        setEditScheduleForm({ ...editScheduleForm, custom_nama_jadwal: e.target.value })
+                      }
                       required
                     />
                   </div>
+                )}
+
+                <div className="admin-form-row">
+                  <div className="admin-form-group">
+                    <label className="admin-form-label">Jam Masuk (Mulai) *</label>
+                    <select
+                      className="admin-form-select"
+                      value={editScheduleForm.jam_mulai}
+                      onChange={(e) => setEditScheduleForm({ ...editScheduleForm, jam_mulai: e.target.value })}
+                      required
+                    >
+                      {buildTimeOptions(editScheduleForm.jam_mulai).map((timeOpt) => (
+                        <option key={timeOpt} value={timeOpt}>
+                          {timeOpt} WIB
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="admin-form-group">
                     <label className="admin-form-label">Jam Pulang (Selesai)</label>
-                    <input
-                      type="time"
-                      className="admin-form-input"
+                    <select
+                      className="admin-form-select"
                       value={editScheduleForm.jam_selesai}
                       onChange={(e) => setEditScheduleForm({ ...editScheduleForm, jam_selesai: e.target.value })}
-                    />
+                    >
+                      <option value="">-- Tidak Ditentukan --</option>
+                      {buildTimeOptions(editScheduleForm.jam_selesai).map((timeOpt) => (
+                        <option key={timeOpt} value={timeOpt}>
+                          {timeOpt} WIB
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
-                <div className="admin-form-group">
-                  <label className="admin-form-label">Toleransi Keterlambatan (menit) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="180"
-                    className="admin-form-input"
-                    value={editScheduleForm.toleransi_menit}
-                    onChange={(e) => setEditScheduleForm({ ...editScheduleForm, toleransi_menit: e.target.value })}
-                    required
-                  />
-                  <small style={{ color: "#64748b", fontSize: "12px", marginTop: "4px", display: "block" }}>
-                    Presensi melebihi toleransi akan dikenakan denda Rp 1.000 per menit keterlambatan.
-                  </small>
+                <div className="admin-form-row">
+                  <div className="admin-form-group">
+                    <label className="admin-form-label">Toleransi Keterlambatan *</label>
+                    <select
+                      className="admin-form-select"
+                      value={Number(editScheduleForm.toleransi_menit)}
+                      onChange={(e) =>
+                        setEditScheduleForm({ ...editScheduleForm, toleransi_menit: Number(e.target.value) })
+                      }
+                      required
+                    >
+                      {buildNumericOptions(TOLERANCE_DROPLIST_OPTIONS, editScheduleForm.toleransi_menit).map(
+                        (minOpt) => (
+                          <option key={minOpt} value={minOpt}>
+                            {minOpt} menit
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </div>
+
+                  <div className="admin-form-group">
+                    <label className="admin-form-label">Radius Cabang (Meter) *</label>
+                    <select
+                      className="admin-form-select"
+                      value={editScheduleForm.radius_meter}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === CUSTOM_OPTION_VALUE) {
+                          setEditScheduleForm({
+                            ...editScheduleForm,
+                            radius_meter: CUSTOM_OPTION_VALUE,
+                          });
+                          return;
+                        }
+                        setEditScheduleForm({
+                          ...editScheduleForm,
+                          radius_meter: Number(val),
+                          custom_radius_meter: String(val),
+                        });
+                      }}
+                      required
+                    >
+                      {buildNumericOptions(
+                        RADIUS_DROPLIST_OPTIONS,
+                        editScheduleForm.radius_meter === CUSTOM_OPTION_VALUE
+                          ? DEFAULT_BRANCH_RADIUS_METER
+                          : editScheduleForm.radius_meter,
+                      ).map((rOpt) => (
+                        <option key={rOpt} value={rOpt}>
+                          {rOpt} meter{rOpt === DEFAULT_BRANCH_RADIUS_METER ? " (Default)" : ""}
+                        </option>
+                      ))}
+                      <option value={CUSTOM_OPTION_VALUE}>Custom (Isi Angka Sendiri)...</option>
+                    </select>
+                  </div>
                 </div>
+
+                {editScheduleForm.radius_meter === CUSTOM_OPTION_VALUE && (
+                  <div className="admin-form-group">
+                    <label className="admin-form-label">Radius Cabang Kustom (1 - 10.000 meter) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="10000"
+                      className="admin-form-input"
+                      placeholder="Contoh: 20"
+                      value={editScheduleForm.custom_radius_meter}
+                      onChange={(e) =>
+                        setEditScheduleForm({ ...editScheduleForm, custom_radius_meter: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+                )}
+
+                <small style={{ color: "#64748b", fontSize: "12px", display: "block", lineHeight: 1.5 }}>
+                  Aturan default radius cabang: <strong>{DEFAULT_BRANCH_RADIUS_METER} meter</strong>. Perubahan radius akan langsung diterapkan untuk validasi GPS pada cabang terkait, dan presensi melebihi toleransi dikenakan denda Rp 1.000/menit.
+                </small>
               </div>
 
               <div

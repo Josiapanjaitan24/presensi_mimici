@@ -1,4 +1,5 @@
 export const POTONGAN_DEFAULT = Object.freeze({ izin: 65000, sakit: 0, alfa: 100000, terlambat: 1000 });
+export const DEFAULT_BRANCH_RADIUS_METER = 20;
 export const ALLOWED_ATTENDANCE_STATUS = Object.freeze(["Hadir", "Terlambat", "Izin", "Sakit", "Alfa", "Libur"]);
 export const ALLOWED_IMAGE_MIME_TYPES = Object.freeze(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 export const VALID_DAYS_ID = Object.freeze(["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]);
@@ -125,4 +126,23 @@ export function sanitizeFilename(value, fallback = "lampiran.jpg") {
 
 export function csvEscape(value) {
   return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
+export function parseValidRadiusMeter(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 1 || num > 10000) {
+    return null;
+  }
+  return Math.round(num);
+}
+
+export function normalizeScheduleCode(value, fallback = "REGULER") {
+  if (typeof value !== "string" || !value.trim()) return fallback;
+  const cleaned = value
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 50);
+  return cleaned || fallback;
 }
