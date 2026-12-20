@@ -1,10 +1,24 @@
 import express from "express";
 import cors from "cors";
+import { createRequire } from "node:module";
 import { pool } from "./config/database.js";
 import apiRoutes from "./routes/index.js";
 import { securityHeaders } from "./middlewares/securityMiddleware.js";
 
+const require = createRequire(import.meta.url);
+const exceljsVersion = require("exceljs/package.json").version;
 const app = express();
+
+console.info(
+  "API runtime metadata:",
+  JSON.stringify({
+    commit: process.env.VERCEL_GIT_COMMIT_SHA || null,
+    branch: process.env.VERCEL_GIT_COMMIT_REF || null,
+    deploymentId: process.env.VERCEL_DEPLOYMENT_ID || null,
+    node: process.version,
+    exceljs: exceljsVersion,
+  }),
+);
 
 app.disable("x-powered-by");
 app.use(securityHeaders);
@@ -55,8 +69,15 @@ app.use("/api", apiRoutes);
 app.use((error, req, res, next) => {
   console.error(
     "Unhandled API error:",
-    error?.code ? `[${error.code}]` : "",
-    error?.message || "Unknown error",
+    JSON.stringify({
+      name: error?.name || "Error",
+      code: error?.code || null,
+      message: error?.message || "Unknown error",
+      stack: error?.stack || null,
+      method: req.method,
+      path: req.path,
+      requestId: req.get("x-vercel-id") || null,
+    }),
   );
   if (res.headersSent) return next(error);
 
